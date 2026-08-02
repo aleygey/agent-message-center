@@ -1,0 +1,11 @@
+{
+  "name": "@agent-message-center/plugin-sdk",
+  "version": "0.2.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./adapter": "./adapter.mjs",
+    "./connector": "./connector.mjs",
+    "./testing": "./testing.mjs"
+  }
+}

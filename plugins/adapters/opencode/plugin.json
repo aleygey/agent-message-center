@@ -1,0 +1,17 @@
+{
+  "id": "official.opencode",
+  "name": "OpenCode",
+  "type": "adapter",
+  "version": "0.2.0",
+  "contract_version": "1.0",
+  "platform": "opencode",
+  "entry": "../../../adapters/opencode/main.mjs",
+  "capabilities": [
+    "session.discover",
+    "session.create",
+    "intervention.enqueue_next",
+    "observe.lifecycle",
+    "observe.messages",
+    "observe.tools"
+  ]
+}

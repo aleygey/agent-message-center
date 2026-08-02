@@ -1,0 +1,18 @@
+{
+  "id": "official.codex",
+  "name": "Codex",
+  "type": "adapter",
+  "version": "0.2.0",
+  "contract_version": "1.0",
+  "platform": "codex",
+  "entry": "../../../adapters/codex/main.mjs",
+  "capabilities": [
+    "session.discover",
+    "session.create",
+    "intervention.enqueue_next",
+    "intervention.steer_current",
+    "observe.lifecycle",
+    "observe.messages",
+    "observe.tools"
+  ]
+}

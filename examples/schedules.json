@@ -1,0 +1,16 @@
+{
+  "schedules": [
+    {
+      "id": "daily-review",
+      "enabled": true,
+      "every_seconds": 86400,
+      "event": {
+        "source": "schedule://daily-review",
+        "type": "review.requested",
+        "data": {
+          "text": "检查当前工作目录的待办、失败测试和未提交修改。"
+        }
+      }
+    }
+  ]
+}

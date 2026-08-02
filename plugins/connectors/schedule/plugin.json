@@ -1,0 +1,9 @@
+{
+  "id": "official.schedule",
+  "name": "Schedule",
+  "type": "connector",
+  "version": "0.2.0",
+  "contract_version": "1.0",
+  "entry": "../../../connectors/schedule/main.mjs",
+  "capabilities": ["schedule.run", "event.publish"]
+}
