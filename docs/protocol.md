@@ -37,6 +37,7 @@ Connector 事件使用以下信封：
   "type": "email.received",
   "subject": "thread/456",
   "time": "2026-08-01T12:00:00.000Z",
+  "expiresat": "2026-08-01T12:15:00.000Z",
   "datacontenttype": "application/json",
   "target": {
     "type": "session",
@@ -57,6 +58,7 @@ Connector 事件使用以下信封：
 - 带 `target.session_id`：要求 `data.text` 或 `data.message={type:"text",text:"..."}`，创建一条 Intervention；
 - 无 `target`：持久化为 `unrouted` Event，由 Automation 按 `type` 匹配；
 - 相同 `idempotency_key` 只允许重放相同事件；
+- `expiresat`、`deadline` 或 `ttl_seconds` 设置路由 deadline；过期后 Event 仍可查询，但不再创建新的 Intervention；
 - Agent Observation 在查询层转换为相同的 Event 视图，`source=agent://<adapter_id>`；
 - `GET /api/v1/events/stream` 使用 SSE 推送统一事件。
 
@@ -187,7 +189,7 @@ Runner 注册：
   "name": "ubuntu-worker-01",
   "os": "linux",
   "arch": "x64",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "capabilities": ["agent.start", "agent.stop", "plugin.adapter"],
   "connection_id": "connection-uuid",
   "lease_ttl_seconds": 45
@@ -284,25 +286,81 @@ Adapter Heartbeat 每 15 秒发送 Session 状态、`current_run_id` 和 `last_s
 | `enqueue_next` | 一个非交互 CLI Turn |
 | Observation | stream-json Assistant/User/Result message |
 
-## 9. Automation Protocol
+## 9. Automation 与持久路由
 
-Automation 只包含一个触发条件和一个动作：
+Automation 包含一个通用 Event 过滤条件和一个发送动作。目标可以是稳定的
+AgentInstance，也可以继续使用兼容的固定 Session：
 
 ```json
 {
   "name": "测试完成后通知审查 Agent",
   "enabled": true,
-  "event_type": "run.completed",
-  "source_session_id": "ses_source",
-  "target_session_id": "ses_target",
-  "message_template": "收到 {{event.type}}：{{event.data}}",
+  "event_type": "com.example.incident.detected.v1",
+  "source_prefix": "device://station-a/",
+  "subject_prefix": "monitors/",
+  "target_agent_instance_id": "agi_station_opencode",
+  "session_policy": "reuse_or_create",
+  "message_template": "检测到 {{event.type}}：{{event.data.preview}}",
+  "coalesce_key_template": "{{event.source}}:{{event.data.incident_id}}",
+  "coalesce_ttl_seconds": 600,
+  "delivery_ttl_seconds": 900,
   "max_hops": 3
 }
 ```
 
-`source_session_id` 可为空。模板支持 `event.id`、`event.type`、`event.source`、`event.session_id`、`event.occurred_at` 和 `event.data.*`。
+过滤字段：
 
-生成的 Intervention metadata 包含 `trace_id` 与 `hop_count`。每条规则按 `(automation_id, event_id)` 幂等，`max_hops` 防止规则环路。
+- `event_type` 精确匹配；
+- `source_prefix`、`subject_prefix` 为可选前缀匹配；
+- `source_session_id` 保留给 Agent Observation 的旧式 Session 过滤。
+
+目标字段必须二选一：
+
+- `target_session_id`：兼容已有规则，向固定 Session 投递；
+- `target_agent_instance_id`：绑定稳定 AgentInstance。`reuse_or_create` 会启动尚未运行的 managed AgentInstance，并等待其 Adapter 注册一个受控 Session；`reuse_only` 只复用现有受控 Session。
+
+AgentInstance 解析只使用其权威 `adapter_id`、Session lease、control metadata、workspace
+和 capability，不根据 Session 名称或自然语言猜测。选择结果记录在
+AutomationExecution 的 `resolved_session_id` 中。
+
+模板支持 `event.id`、`event.type`、`event.source`、`event.session_id`、`event.occurred_at` 和 `event.data.*`。
+
+外部 Event 与 RoutingJob 在同一 D1 batch 中写入。Router 使用 lease 重试；每个
+`(event_id, automation_id)` 都有独立 AutomationExecution，因此单条规则失败不会阻断
+其他规则。生成的 Intervention metadata 包含 `trace_id`、`hop_count`、
+`routing_job_id` 与 `automation_execution_id`。
+
+幂等与时限：
+
+- Event 按既有 Event ID / `idempotency_key` 重放；
+- 每条规则按 `(automation_id, event_id)` 幂等；
+- 可选 `coalesce_key_template` + `coalesce_ttl_seconds` 在时间窗口内合并同类 Event；
+- Event 顶层 CloudEvents 扩展 `expiresat`（也接受 `deadline`/`expires_at`）或
+  `ttl_seconds` 只限制路由，不删除事件；
+- Intervention 到期时间取 Event deadline 与 `delivery_ttl_seconds` 的较早者；
+- `max_hops` 防止规则环路。
+
+典型长期监控事件（领域字段全部保留在 `data`，Core 不理解这些字段）：
+
+```json
+{
+  "specversion": "1.0",
+  "id": "incident-123",
+  "source": "device://station-a/slot-1",
+  "type": "com.example.monitor.incident.detected.v1",
+  "subject": "monitors/mon-1/incidents/incident-123",
+  "expiresat": "2026-08-02T12:15:00.000Z",
+  "data": {
+    "incident_id": "incident-123",
+    "severity": "error",
+    "preview": "panic detected",
+    "evidence_ref": "device://station-a/slot-1/ranges/12034-12208"
+  }
+}
+```
+
+`GET /api/v1/events/:id/trace` 返回 Event → RoutingJob → AutomationExecution →
+Intervention → Delivery → Session → Outcome 的权威诊断视图。
 
 ## 10. Plugin Contract
 

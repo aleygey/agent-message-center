@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { agentInstances, runners } from "@/db/schema";
 import { ApiError, ok, withApi } from "@/lib/http-api";
 import { agentInstanceView } from "@/lib/message-center";
+import { drainRoutingJobsBestEffort } from "@/lib/routing-worker";
 
 export async function GET(
   request: Request,
@@ -18,6 +19,7 @@ export async function GET(
       .from(agentInstances)
       .where(eq(agentInstances.runnerId, id))
       .orderBy(asc(agentInstances.createdAt));
+    await drainRoutingJobsBestEffort();
     return ok({
       agent_instances: rows.map((row) => agentInstanceView(row, true)),
       runner_connection_id: runner.connectionId,

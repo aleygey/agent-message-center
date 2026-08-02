@@ -5,7 +5,7 @@ import process from "node:process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SERVER_INFO = { name: "agent-message-center", version: "0.1.0" };
+const SERVER_INFO = { name: "agent-message-center", version: "0.3.0" };
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 
 export const TOOLS = [

@@ -7,6 +7,7 @@ import {
   deliveryView,
   interventionView,
 } from "@/lib/message-center";
+import { drainRoutingJobsBestEffort } from "@/lib/routing-worker";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -36,6 +37,9 @@ export async function GET(request: Request, context: Context): Promise<Response>
         "Adapter must renew its heartbeat before polling deliveries",
       );
     }
+    // Delivery polling is the steady local heartbeat that also advances
+    // AgentInstance routing retries after a managed Session becomes ready.
+    await drainRoutingJobsBestEffort();
 
     const expiredInterventions = await db
       .select({ id: interventions.id })

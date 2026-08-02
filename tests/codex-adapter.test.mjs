@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 
@@ -11,6 +13,10 @@ import {
   loadCodexAdapterConfig,
 } from "../adapters/codex/index.mjs";
 
+const testRoot = path.join(os.tmpdir(), "agent-message-center-tests");
+const testWorkspace = path.join(testRoot, "workspace", "project");
+const testCodexHome = path.join(testRoot, "codex-home");
+
 test("stdio JSONL client initializes, correlates requests, and emits notifications", async () => {
   const child = new FakeChild((message, process) => {
     if (message.method === "initialize") {
@@ -18,7 +24,7 @@ test("stdio JSONL client initializes, correlates requests, and emits notificatio
         id: message.id,
         result: {
           userAgent: "Codex Desktop/0.146.0-test (test)",
-          codexHome: "/tmp/codex-home",
+          codexHome: testCodexHome,
           platformFamily: "unix",
           platformOs: "linux",
         },
@@ -40,7 +46,7 @@ test("stdio JSONL client initializes, correlates requests, and emits notificatio
   const initialized = await client.start();
   const listed = await client.request("thread/list", { limit: 10 });
 
-  assert.equal(initialized.codexHome, "/tmp/codex-home");
+  assert.equal(initialized.codexHome, testCodexHome);
   assert.deepEqual(listed.data, []);
   assert.equal(child.received[0].method, "initialize");
   assert.deepEqual(child.received[0].params.capabilities, {
@@ -67,7 +73,7 @@ test("message center environment variables configure the adapter", () => {
       AGENT_MSG_CENTER_API_KEY: "center-secret",
       CODEX_BIN: "/custom/codex",
     },
-    "/workspace/project",
+    testWorkspace,
   );
   assert.equal(config.messageCenterUrl, "http://127.0.0.1:4310");
   assert.equal(config.messageCenterApiKey, "center-secret");
@@ -277,8 +283,8 @@ function testConfig(overrides = {}) {
     messageCenterUrl: "http://message-center.test",
     messageCenterApiKey: "",
     codexBinary: "codex",
-    workspace: "/workspace/project",
-    statePath: "/tmp/not-used.json",
+    workspace: testWorkspace,
+    statePath: path.join(testRoot, "not-used.json"),
     threadAllowlist: [],
     managedThreadName: "Agent Message Center Test",
     approvalPolicy: "never",
@@ -445,7 +451,7 @@ class FakeAppServer extends EventEmitter {
   async start() {
     return {
       userAgent: "Codex Desktop/0.146.0-test (test)",
-      codexHome: "/tmp/codex-home",
+      codexHome: testCodexHome,
       platformFamily: "unix",
       platformOs: "linux",
     };

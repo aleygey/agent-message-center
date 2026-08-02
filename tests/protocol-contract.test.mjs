@@ -67,8 +67,10 @@ test("README API inventory matches route modules", async () => {
     ["POST", "/api/v1/agent-instances/:id/status", "app/api/v1/agent-instances/[id]/status/route.ts"],
     ["GET/POST", "/api/v1/events", "app/api/v1/events/route.ts"],
     ["GET", "/api/v1/events/stream", "app/api/v1/events/stream/route.ts"],
+    ["GET", "/api/v1/events/:id/trace", "app/api/v1/events/[id]/trace/route.ts"],
     ["GET/POST", "/api/v1/automations", "app/api/v1/automations/route.ts"],
     ["GET/PATCH/DELETE", "/api/v1/automations/:id", "app/api/v1/automations/[id]/route.ts"],
+    ["POST", "/api/v1/routing-jobs/process", "app/api/v1/routing-jobs/process/route.ts"],
     ["GET", "/api/v1/plugins", "app/api/v1/plugins/route.ts"],
     ["GET", "/api/v1/health", "app/api/v1/health/route.ts"],
   ];
@@ -100,12 +102,20 @@ test("implementation and docs share protocol constants", async () => {
     "runners",
     "agentInstances",
     "automations",
+    "routingJobs",
+    "automationExecutions",
+    "routingCoalesces",
   ]) {
     assert.match(schema, new RegExp(`export const ${table} = sqliteTable`, "u"));
   }
 
   assert.match(contract, /ADAPTER_CONTRACT_VERSION = "1\.0"/u);
   assert.match(contract, /INTERVENTION_MODES = \["enqueue_next", "steer_current"\]/u);
+  assert.match(contract, /AUTOMATION_SESSION_POLICIES = \["reuse_only", "reuse_or_create"\]/u);
+  assert.match(protocol, /target_agent_instance_id/u);
+  assert.match(protocol, /source_prefix/u);
+  assert.match(protocol, /expiresat/u);
+  assert.match(protocol, /AutomationExecution/u);
   for (const status of [
     "applied_to_current_run",
     "scheduled_for_next_turn",

@@ -1,10 +1,17 @@
 import { and, desc, eq } from "drizzle-orm";
-import { getDb } from "@/db";
-import { events, observations, type EventRow } from "@/db/schema";
+import { getD1, getDb } from "@/db";
+import {
+  automationExecutions,
+  events,
+  observations,
+  routingJobs,
+  type EventRow,
+} from "@/db/schema";
 import {
   ApiError,
   created,
   instantValue,
+  integerValue,
   jsonField,
   jsonObjectField,
   makeId,
@@ -18,10 +25,12 @@ import {
   withApi,
 } from "@/lib/http-api";
 import {
-  dispatchAutomationsForExternalEvent,
-  routeExternalEventDirect,
-} from "@/lib/event-routing";
-import { externalEventView, observationEventView } from "@/lib/message-center";
+  DEFAULT_EVENT_ROUTING_TTL_SECONDS,
+  externalEventView,
+  observationEventView,
+  routingJobView,
+} from "@/lib/message-center";
+import { processRoutingJobs } from "@/lib/routing-worker";
 
 export async function GET(request: Request): Promise<Response> {
   return withApi(request, async () => {
@@ -94,6 +103,34 @@ export async function POST(request: Request): Promise<Response> {
     const targetSessionId = target ? requiredString(target, "session_id", { max: 128 }) : null;
     const now = Date.now();
     const occurredAt = instantValue(body, "time", now);
+    const ttlSeconds = integerValue(
+      body,
+      "ttl_seconds",
+      DEFAULT_EVENT_ROUTING_TTL_SECONDS,
+      { min: 1, max: 2_592_000 },
+    );
+    const deadlineFields = ["expiresat", "deadline", "expires_at"]
+      .filter((key) => body[key] !== undefined && body[key] !== null);
+    if (deadlineFields.length > 1) {
+      throw new ApiError(
+        400,
+        "AMBIGUOUS_EVENT_DEADLINE",
+        "Use only one of expiresat, deadline, or expires_at",
+      );
+    }
+    const expiresAt = deadlineFields.length
+      ? instantValue(body, deadlineFields[0], now + ttlSeconds * 1000)
+      : now + ttlSeconds * 1000;
+    // A relative ttl_seconds is intentionally not part of replay equality: a
+    // retry must preserve the first event's absolute deadline instead of
+    // recomputing it from the retry time.
+    const deadlineSpecified = deadlineFields.length > 0;
+    if (expiresAt <= now) {
+      throw new ApiError(400, "INVALID_EVENT_DEADLINE", "Event routing deadline must be in the future");
+    }
+    if (expiresAt > now + 2_592_000_000) {
+      throw new ApiError(400, "INVALID_EVENT_DEADLINE", "Event routing deadline must be within 30 days");
+    }
     const dataJson = stableJson(data);
     const extensionsJson = stableJson(extensions);
     const db = getDb();
@@ -108,49 +145,95 @@ export async function POST(request: Request): Promise<Response> {
     }
     let replayed = Boolean(row);
     if (row) {
-      assertReplay(row, { source, type, subject, targetSessionId, dataJson, extensionsJson });
+      assertReplay(row, {
+        source,
+        type,
+        subject,
+        targetSessionId,
+        dataJson,
+        extensionsJson,
+        expiresAt: deadlineSpecified ? expiresAt : null,
+      });
     } else {
       const id = requestedId || makeId("evt");
+      const routingJobId = makeId("rtj");
       try {
-        [row] = await db.insert(events).values({
-          id,
-          idempotencyKey,
+        const d1 = getD1();
+        await d1.batch([
+          d1.prepare(
+            `INSERT INTO events
+              (id, idempotency_key, source, type, subject, target_session_id,
+               data_json, extensions_json, status, intervention_id, expires_at,
+               occurred_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'received', NULL, ?, ?, ?, ?)`,
+          ).bind(
+            id,
+            idempotencyKey,
+            source,
+            type,
+            subject,
+            targetSessionId,
+            dataJson,
+            extensionsJson,
+            expiresAt,
+            occurredAt,
+            now,
+            now,
+          ),
+          d1.prepare(
+            `INSERT INTO routing_jobs
+              (id, event_id, status, attempt, available_at, created_at, updated_at)
+             VALUES (?, ?, 'pending', 0, ?, ?, ?)`,
+          ).bind(routingJobId, id, now, now, now),
+        ]);
+        [row] = await db.select().from(events).where(eq(events.id, id)).limit(1);
+      } catch (error) {
+        if (!idempotencyKey) throw error;
+        [row] = await db.select().from(events)
+          .where(eq(events.idempotencyKey, idempotencyKey)).limit(1);
+        if (!row) throw error;
+        assertReplay(row, {
           source,
           type,
           subject,
           targetSessionId,
           dataJson,
           extensionsJson,
-          status: "received",
-          interventionId: null,
-          occurredAt,
-          createdAt: now,
-          updatedAt: now,
-        }).returning();
-      } catch (error) {
-        if (!idempotencyKey) throw error;
-        [row] = await db.select().from(events)
-          .where(eq(events.idempotencyKey, idempotencyKey)).limit(1);
-        if (!row) throw error;
-        assertReplay(row, { source, type, subject, targetSessionId, dataJson, extensionsJson });
+          expiresAt: deadlineSpecified ? expiresAt : null,
+        });
         replayed = true;
       }
     }
 
-    const directInterventionId = await routeExternalEventDirect(row);
-    const automationCount = row.targetSessionId
-      ? 0
-      : await dispatchAutomationsForExternalEvent(row);
-    if (!directInterventionId && automationCount === 0 && row.status === "received") {
-      await db.update(events).set({ status: "unrouted", updatedAt: Date.now() })
-        .where(eq(events.id, row.id));
+    const d1 = getD1();
+    await d1.prepare(
+      `INSERT OR IGNORE INTO routing_jobs
+        (id, event_id, status, attempt, available_at, created_at, updated_at)
+       VALUES (?, ?, 'pending', 0, ?, ?, ?)`,
+    ).bind(makeId("rtj"), row.id, now, now, now).run();
+    try {
+      await processRoutingJobs({ eventId: row.id, limit: 1 });
+    } catch (error) {
+      // Ingestion is acknowledged once Event + RoutingJob are durable. A
+      // transient router failure must not turn that successful write into an
+      // ambiguous producer error; periodic drains will retry the outbox row.
+      console.warn("event routing drain failed", error instanceof Error ? error.message : error);
     }
     [row] = await db.select().from(events).where(eq(events.id, row.id)).limit(1);
+    const [routingJob] = await db.select().from(routingJobs)
+      .where(eq(routingJobs.eventId, row.id)).limit(1);
+    const executions = routingJob
+      ? await db.select().from(automationExecutions)
+        .where(eq(automationExecutions.routingJobId, routingJob.id))
+      : [];
     const payload = {
       event: externalEventView(row),
       routing: {
-        direct_intervention_id: directInterventionId,
-        automation_count: automationCount,
+        direct_intervention_id: row.targetSessionId ? row.interventionId : null,
+        automation_count: executions.filter((item) =>
+          ["completed", "coalesced"].includes(item.status)
+        ).length,
+        job: routingJob ? routingJobView(routingJob) : null,
       },
     };
     return replayed ? ok(payload, undefined, { replayed: true }) : created(payload);
@@ -173,6 +256,7 @@ function assertReplay(
     targetSessionId: string | null;
     dataJson: string;
     extensionsJson: string;
+    expiresAt: number | null;
   },
 ) {
   if (
@@ -180,6 +264,7 @@ function assertReplay(
     row.type !== expected.type ||
     row.subject !== expected.subject ||
     row.targetSessionId !== expected.targetSessionId ||
+    (expected.expiresAt !== null && row.expiresAt !== expected.expiresAt) ||
     !storedJsonEquals(row.dataJson, expected.dataJson) ||
     !storedJsonEquals(row.extensionsJson, expected.extensionsJson)
   ) {

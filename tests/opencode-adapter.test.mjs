@@ -22,6 +22,7 @@ import { ManagedOpenCodeProcess } from "../adapters/opencode/process-supervisor.
 import { AtomicJsonLedger } from "../adapters/opencode/state-store.mjs";
 
 const quietLogger = { debug() {}, info() {}, warn() {}, error() {} };
+const testRoot = path.join(os.tmpdir(), "agent-message-center-tests");
 
 test("OpenCode protocol helpers preserve native semantics", () => {
   assert.equal(normalizeSessionState({ type: "busy" }), "active");
@@ -34,18 +35,19 @@ test("OpenCode protocol helpers preserve native semantics", () => {
     "ses_native",
   );
   assert.match(createOpenCodeId("msg", 1_750_000_000_000), /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/u);
+  const centerWorkspace = path.join(testRoot, "center-workspace");
   const centerConfig = loadOpenCodeAdapterConfig(
     {
       AGENT_MSG_CENTER_URL: "http://127.0.0.1:3000/",
       AGENT_MSG_CENTER_API_KEY: "center-key",
-      WORKSPACE: "/tmp/center-workspace",
+      WORKSPACE: centerWorkspace,
       OPENCODE_URL: "http://127.0.0.1:4096/",
     },
-    "/tmp",
+    testRoot,
   );
   assert.equal(centerConfig.messageCenterUrl, "http://127.0.0.1:3000");
   assert.equal(centerConfig.messageCenterApiKey, "center-key");
-  assert.equal(centerConfig.workspace, "/tmp/center-workspace");
+  assert.equal(centerConfig.workspace, centerWorkspace);
   assert.equal(centerConfig.mode, "attach");
 
   const messages = [];
@@ -221,6 +223,13 @@ test("adapter discovers sessions, retries busy delivery, submits when idle, and 
     },
   });
   await waitFor(() => center.state.observations.some((item) => item.type === "tool.call.started"));
+  // publishObservation is visible to the fake center before the serialized
+  // ledger has durably removed the item. Wait for the persisted contract,
+  // because the assertion below deliberately reads the state file.
+  await waitFor(async () => {
+    const persisted = JSON.parse(await readFile(adapter.ledger.filePath, "utf8"));
+    return persisted.observationOutbox.length === 0;
+  });
 
   const types = center.state.observations.map((item) => item.type);
   assert.ok(types.includes("user.message.created"));

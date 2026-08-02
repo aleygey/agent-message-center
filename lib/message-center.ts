@@ -1,6 +1,7 @@
 import type {
   AgentInstanceRow,
   AdapterRow,
+  AutomationExecutionRow,
   AutomationRow,
   DeliveryRow,
   EventRow,
@@ -8,6 +9,7 @@ import type {
   ObservationRow,
   OutcomeRow,
   RunnerRow,
+  RoutingJobRow,
   SessionRow,
 } from "@/db/schema";
 import type { JsonObject, JsonValue } from "@/lib/http-api";
@@ -16,6 +18,7 @@ export const ADAPTER_CONTRACT_VERSION = "1.0";
 export const DEFAULT_LEASE_SECONDS = 45;
 export const DEFAULT_DELIVERY_LEASE_SECONDS = 30;
 export const DEFAULT_INTERVENTION_TTL_SECONDS = 86_400;
+export const DEFAULT_EVENT_ROUTING_TTL_SECONDS = 86_400;
 
 export const ADAPTER_PLATFORMS = ["opencode", "codex", "claude-code", "custom"] as const;
 export const AGENT_INSTANCE_MODES = ["managed", "attach"] as const;
@@ -49,6 +52,7 @@ export const OUTCOME_STATUSES = [
   "expired",
   "unknown",
 ] as const;
+export const AUTOMATION_SESSION_POLICIES = ["reuse_only", "reuse_or_create"] as const;
 
 export function iso(milliseconds: number | null): string | null {
   return milliseconds === null ? null : new Date(milliseconds).toISOString();
@@ -117,7 +121,7 @@ export function interventionView(row: InterventionRow): JsonObject {
     fallback: row.fallback,
     priority: row.priority,
     status: row.status,
-    expires_at: iso(row.expiresAt),
+    expiresat: iso(row.expiresAt),
     metadata: parseStoredJson(row.metadataJson),
     created_at: iso(row.createdAt),
     updated_at: iso(row.updatedAt),
@@ -197,6 +201,7 @@ export function externalEventView(row: EventRow): JsonObject {
     extensions: parseStoredJson(row.extensionsJson),
     status: row.status,
     intervention_id: row.interventionId,
+    expires_at: iso(row.expiresAt),
     created_at: iso(row.createdAt),
     updated_at: iso(row.updatedAt),
   };
@@ -279,14 +284,60 @@ export function automationView(row: AutomationRow): JsonObject {
     when: {
       event_type: row.eventType,
       source_session_id: row.sourceSessionId,
+      source_prefix: row.sourcePrefix,
+      subject_prefix: row.subjectPrefix,
     },
     action: {
       type: "send_message",
       target_session_id: row.targetSessionId,
+      target_agent_instance_id: row.targetAgentInstanceId,
+      session_policy: row.sessionPolicy,
       message_template: row.messageTemplate,
+      coalesce_key_template: row.coalesceKeyTemplate,
+      coalesce_ttl_seconds: row.coalesceTtlSeconds,
+      delivery_ttl_seconds: row.deliveryTtlSeconds,
     },
     max_hops: row.maxHops,
     last_triggered_at: iso(row.lastTriggeredAt),
+    created_at: iso(row.createdAt),
+    updated_at: iso(row.updatedAt),
+  };
+}
+
+export function routingJobView(row: RoutingJobRow): JsonObject {
+  return {
+    id: row.id,
+    event_id: row.eventId,
+    status: row.status,
+    attempt: row.attempt,
+    available_at: iso(row.availableAt),
+    lease_expires_at: iso(row.leaseExpiresAt),
+    error: row.lastErrorCode || row.lastErrorMessage
+      ? { code: row.lastErrorCode, message: row.lastErrorMessage }
+      : null,
+    completed_at: iso(row.completedAt),
+    created_at: iso(row.createdAt),
+    updated_at: iso(row.updatedAt),
+  };
+}
+
+export function automationExecutionView(row: AutomationExecutionRow): JsonObject {
+  return {
+    id: row.id,
+    routing_job_id: row.routingJobId,
+    event_id: row.eventId,
+    automation_id: row.automationId,
+    status: row.status,
+    attempt: row.attempt,
+    available_at: iso(row.availableAt),
+    target_agent_instance_id: row.targetAgentInstanceId,
+    resolved_session_id: row.resolvedSessionId,
+    intervention_id: row.interventionId,
+    coalesce_key: row.coalesceKey,
+    error: row.lastErrorCode || row.lastErrorMessage
+      ? { code: row.lastErrorCode, message: row.lastErrorMessage }
+      : null,
+    completed_at: iso(row.completedAt),
     created_at: iso(row.createdAt),
     updated_at: iso(row.updatedAt),
   };

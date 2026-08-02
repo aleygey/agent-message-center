@@ -153,6 +153,7 @@ export class OpenCodeAdapter {
       metadata: {
         project_id: nativeSession.projectID ?? null,
         opencode_session_version: nativeSession.version ?? null,
+        control: managed || current?.managed === true ? "adapter_managed" : "discovery_only",
       },
       lease_ttl_seconds: 45,
     });

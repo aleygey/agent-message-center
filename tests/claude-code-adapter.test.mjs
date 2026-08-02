@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   ClaudeCodeMessageCenterAdapter,
@@ -6,15 +8,19 @@ import {
 } from "../adapters/claude-code/adapter.mjs";
 import { loadClaudeCodeAdapterConfig } from "../adapters/claude-code/config.mjs";
 
+const testRoot = path.join(os.tmpdir(), "agent-message-center-tests");
+const testWorkspace = path.join(testRoot, "workspace", "project");
+
 test("Claude Code config uses a managed session and Runner metadata", () => {
+  const workspace = testWorkspace;
   const config = loadClaudeCodeAdapterConfig({
     AGENT_MSG_CENTER_URL: "http://127.0.0.1:3000/",
-    CLAUDE_WORKSPACE: "/workspace/project",
+    CLAUDE_WORKSPACE: workspace,
     CLAUDE_MODEL: "claude-sonnet",
     AGENT_INSTANCE_ID: "agi_1",
-  }, "/tmp");
+  }, testRoot);
   assert.equal(config.messageCenterUrl, "http://127.0.0.1:3000");
-  assert.equal(config.workspace, "/workspace/project");
+  assert.equal(config.workspace, workspace);
   assert.equal(config.model, "claude-sonnet");
   assert.equal(config.agentInstanceId, "agi_1");
   assert.equal(interventionText({ type: "text", text: "hello" }), "hello");
@@ -77,8 +83,8 @@ function testConfig() {
     claudeBinary: "claude",
     nativeInstanceId: "claude:test",
     agentInstanceId: "agi_test",
-    workspace: "/workspace/project",
-    statePath: "/tmp/not-used.json",
+    workspace: testWorkspace,
+    statePath: path.join(testRoot, "not-used.json"),
     sessionName: "Claude Code Test",
     initialClaudeSessionId: null,
     model: null,

@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "codex/**"
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify and package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Match tag to package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "v${version}" = "${GITHUB_REF_NAME}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Build application
+        run: npm run build
+
+      - name: Test
+        run: node --test tests/*.test.mjs
+
+      - name: Package portable source distributions
+        run: |
+          mkdir -p dist
+          version="$(node -p "require('./package.json').version")"
+          package="agent-message-center-v${version}"
+          git archive --format=tar.gz --prefix="${package}/" --output="dist/${package}.tar.gz" HEAD
+          git archive --format=zip --prefix="${package}/" --output="dist/${package}.zip" HEAD
+          cd dist
+          sha256sum "${package}.tar.gz" "${package}.zip" > SHA256SUMS
+
+      - name: Upload release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-message-center-portable
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: verify
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release packages
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-message-center-portable
+          path: dist
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "${GITHUB_REF_NAME}" dist/*
+          --repo "${GITHUB_REPOSITORY}"
+          --verify-tag
+          --title "Agent Message Center ${GITHUB_REF_NAME}"
+          --generate-notes

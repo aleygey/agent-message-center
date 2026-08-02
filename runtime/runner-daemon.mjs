@@ -9,7 +9,7 @@ import { RunnerStateStore } from "./runner-state.mjs";
 import { loadPluginRegistry } from "./plugin-registry.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const RUNNER_VERSION = "0.2.0";
+const RUNNER_VERSION = "0.3.0";
 
 export class AgentMessageRunner {
   constructor({

@@ -25,6 +25,7 @@ import {
   parseStoredJson,
   sessionView,
 } from "@/lib/message-center";
+import { drainRoutingJobsBestEffort } from "@/lib/routing-worker";
 
 export async function GET(request: Request): Promise<Response> {
   return withApi(request, async () => {
@@ -148,6 +149,7 @@ export async function POST(request: Request): Promise<Response> {
           .returning();
 
     const response = { session: sessionView(row) };
+    await drainRoutingJobsBestEffort();
     return existing ? ok(response, { status: 200 }, { replayed: true }) : created(response);
   });
 }

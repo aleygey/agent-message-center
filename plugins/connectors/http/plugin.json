@@ -2,7 +2,7 @@
   "id": "official.http",
   "name": "HTTP / Webhook",
   "type": "connector",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "contract_version": "1.0",
   "entry": "builtin:http",
   "capabilities": ["message.send", "event.publish", "event.query"]

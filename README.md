@@ -235,7 +235,9 @@ Adapter Plugin 负责原生 Agent ↔ 统一 Session/Delivery/Observation/Outcom
 - `Delivery`：带 Lease 的投递记录；
 - `Observation`：Agent 已发生的运行事实；
 - `Outcome`：Adapter 对 Intervention 应用结果的反馈；
-- `Automation`：一个事件类型到一条 Session 消息的规则。
+- `Automation`：通用 Event 过滤与 AgentInstance/Session 投递规则；
+- `RoutingJob`：与 Event 原子写入、可租约重试的持久路由任务；
+- `AutomationExecution`：单条规则对单个 Event 的隔离执行与诊断记录。
 
 ## API
 
@@ -269,9 +271,11 @@ GET/POST /api/v1/outcomes
 GET/POST /api/v1/observations
 GET/POST /api/v1/events
 GET      /api/v1/events/stream
+GET      /api/v1/events/:id/trace
 
 GET/POST    /api/v1/automations
 GET/PATCH/DELETE /api/v1/automations/:id
+POST        /api/v1/routing-jobs/process
 GET         /api/v1/plugins
 ```
 

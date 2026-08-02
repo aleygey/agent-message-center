@@ -10,10 +10,10 @@ export async function GET(request: Request): Promise<Response> {
         `SELECT COUNT(*) AS table_count
          FROM sqlite_schema
          WHERE type = 'table'
-           AND name IN ('adapters', 'sessions', 'interventions', 'deliveries', 'observations', 'outcomes', 'runners', 'agent_instances', 'automations', 'events')`,
+           AND name IN ('adapters', 'sessions', 'interventions', 'deliveries', 'observations', 'outcomes', 'runners', 'agent_instances', 'automations', 'events', 'routing_jobs', 'automation_executions', 'routing_coalesces')`,
       )
       .first<{ table_count: number }>();
-    const schemaReady = result?.table_count === 10;
+    const schemaReady = result?.table_count === 13;
     return ok(
       {
         status: schemaReady ? "ok" : "degraded",

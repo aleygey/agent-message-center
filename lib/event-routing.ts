@@ -12,7 +12,7 @@ import {
 import { ApiError, makeId, stableJson, type JsonObject, type JsonValue } from "@/lib/http-api";
 import { parseStoredJson } from "@/lib/message-center";
 
-type RoutedEvent = {
+export type RoutedEvent = {
   id: string;
   type: string;
   source: string;
@@ -103,6 +103,9 @@ async function dispatchAutomations(event: RoutedEvent): Promise<number> {
     : event.id;
   let routed = 0;
   for (const rule of rules) {
+    // Observation routing remains the legacy Session-only fast path. External
+    // Events use the durable worker and can resolve AgentInstance targets.
+    if (!rule.targetSessionId) continue;
     const nextHop = currentHop + 1;
     if (nextHop > rule.maxHops) continue;
     const text = renderMessageTemplate(rule.messageTemplate, event);
@@ -137,12 +140,14 @@ export async function queueMessage({
   source,
   idempotencyKey,
   metadata = {},
+  expiresAt,
 }: {
   sessionId: string;
   text: string;
   source: string;
   idempotencyKey: string;
   metadata?: JsonObject;
+  expiresAt?: number;
 }): Promise<{ interventionId: string; deliveryId: string; replayed: boolean }> {
   if (new TextEncoder().encode(text).byteLength > 65_536) {
     throw new ApiError(413, "MESSAGE_TOO_LARGE", "Routed message exceeds 65,536 UTF-8 bytes");
@@ -172,6 +177,10 @@ export async function queueMessage({
   }
 
   const now = Date.now();
+  const effectiveExpiresAt = expiresAt ?? now + 86_400_000;
+  if (effectiveExpiresAt <= now) {
+    throw new ApiError(409, "ROUTING_DEADLINE_EXCEEDED", "The routed message deadline has passed");
+  }
   const interventionId = makeId("int");
   const deliveryId = makeId("dvy");
   const d1 = getD1();
@@ -190,7 +199,7 @@ export async function queueMessage({
         sessionId,
         source,
         stableJson({ type: "text", text }),
-        now + 86_400_000,
+        effectiveExpiresAt,
         stableJson(metadata),
         now,
         now,
@@ -240,7 +249,7 @@ export function renderMessageTemplate(template: string, event: RoutedEvent): str
   });
 }
 
-function directMessageText(data: JsonValue): string {
+export function directMessageText(data: JsonValue): string {
   const object = objectValue(data);
   if (typeof object?.text === "string" && object.text.trim()) return object.text;
   const message = objectValue(object?.message);

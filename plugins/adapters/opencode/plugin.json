@@ -2,7 +2,7 @@
   "id": "official.opencode",
   "name": "OpenCode",
   "type": "adapter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "contract_version": "1.0",
   "platform": "opencode",
   "entry": "../../../adapters/opencode/main.mjs",

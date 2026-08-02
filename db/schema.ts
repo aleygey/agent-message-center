@@ -215,6 +215,8 @@ export const events = sqliteTable(
     interventionId: text("intervention_id").references(() => interventions.id, {
       onDelete: "set null",
     }),
+    /** Routing deadline. The event remains queryable after this instant. */
+    expiresAt: integer("expires_at"),
     occurredAt: integer("occurred_at").notNull(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -293,10 +295,20 @@ export const automations = sqliteTable(
     sourceSessionId: text("source_session_id").references(() => sessions.id, {
       onDelete: "cascade",
     }),
-    targetSessionId: text("target_session_id")
-      .notNull()
-      .references(() => sessions.id, { onDelete: "cascade" }),
+    sourcePrefix: text("source_prefix"),
+    subjectPrefix: text("subject_prefix"),
+    targetSessionId: text("target_session_id").references(() => sessions.id, {
+      onDelete: "set null",
+    }),
+    targetAgentInstanceId: text("target_agent_instance_id").references(
+      () => agentInstances.id,
+      { onDelete: "set null" },
+    ),
+    sessionPolicy: text("session_policy").notNull().default("reuse_only"),
     messageTemplate: text("message_template").notNull(),
+    coalesceKeyTemplate: text("coalesce_key_template"),
+    coalesceTtlSeconds: integer("coalesce_ttl_seconds").notNull().default(0),
+    deliveryTtlSeconds: integer("delivery_ttl_seconds").notNull().default(86_400),
     maxHops: integer("max_hops").notNull().default(3),
     lastTriggeredAt: integer("last_triggered_at"),
     createdAt: integer("created_at").notNull(),
@@ -309,6 +321,96 @@ export const automations = sqliteTable(
       table.sourceSessionId,
     ),
     index("idx_automations_target_updated_at").on(table.targetSessionId, table.updatedAt),
+    index("idx_automations_agent_target_updated_at").on(
+      table.targetAgentInstanceId,
+      table.updatedAt,
+    ),
+  ],
+);
+
+/** Durable outbox row for routing an external Event. */
+export const routingJobs = sqliteTable(
+  "routing_jobs",
+  {
+    id: text("id").primaryKey(),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    attempt: integer("attempt").notNull().default(0),
+    availableAt: integer("available_at").notNull(),
+    leaseToken: text("lease_token"),
+    leaseExpiresAt: integer("lease_expires_at"),
+    lastErrorCode: text("last_error_code"),
+    lastErrorMessage: text("last_error_message"),
+    completedAt: integer("completed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_routing_jobs_event").on(table.eventId),
+    index("idx_routing_jobs_poll").on(table.status, table.availableAt),
+    index("idx_routing_jobs_lease").on(table.leaseExpiresAt),
+  ],
+);
+
+/** Per-rule execution isolates failures and is the idempotency boundary for fan-out. */
+export const automationExecutions = sqliteTable(
+  "automation_executions",
+  {
+    id: text("id").primaryKey(),
+    routingJobId: text("routing_job_id")
+      .notNull()
+      .references(() => routingJobs.id, { onDelete: "cascade" }),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    automationId: text("automation_id").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempt: integer("attempt").notNull().default(0),
+    availableAt: integer("available_at").notNull(),
+    targetAgentInstanceId: text("target_agent_instance_id"),
+    resolvedSessionId: text("resolved_session_id").references(() => sessions.id, {
+      onDelete: "set null",
+    }),
+    interventionId: text("intervention_id").references(() => interventions.id, {
+      onDelete: "set null",
+    }),
+    coalesceKey: text("coalesce_key"),
+    lastErrorCode: text("last_error_code"),
+    lastErrorMessage: text("last_error_message"),
+    completedAt: integer("completed_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_automation_executions_event_rule").on(
+      table.eventId,
+      table.automationId,
+    ),
+    index("idx_automation_executions_job").on(table.routingJobId, table.status),
+    index("idx_automation_executions_retry").on(table.status, table.availableAt),
+  ],
+);
+
+/** Time-bounded coalescing claim shared by all executions of one rule. */
+export const routingCoalesces = sqliteTable(
+  "routing_coalesces",
+  {
+    id: text("id").primaryKey(),
+    automationId: text("automation_id").notNull(),
+    coalesceKey: text("coalesce_key").notNull(),
+    ownerEventId: text("owner_event_id").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+    interventionId: text("intervention_id").references(() => interventions.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_routing_coalesces_rule_key").on(table.automationId, table.coalesceKey),
+    index("idx_routing_coalesces_expires_at").on(table.expiresAt),
   ],
 );
 
@@ -322,3 +424,6 @@ export type EventRow = typeof events.$inferSelect;
 export type RunnerRow = typeof runners.$inferSelect;
 export type AgentInstanceRow = typeof agentInstances.$inferSelect;
 export type AutomationRow = typeof automations.$inferSelect;
+export type RoutingJobRow = typeof routingJobs.$inferSelect;
+export type AutomationExecutionRow = typeof automationExecutions.$inferSelect;
+export type RoutingCoalesceRow = typeof routingCoalesces.$inferSelect;
